@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Waveform — Music Visualizer</title>
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --panel: #14141c;
+    --accent: #7c6cff;
+    --accent2: #22d3ee;
+    --text: #e6e6f0;
+    --muted: #8888a0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(1200px 700px at 70% -10%, #1a1633 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 18px 48px;
+  }
+  h1 {
+    font-size: 22px;
+    letter-spacing: 1px;
+    font-weight: 600;
+    margin: 0 0 4px;
+  }
+  h1 span { color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 20px; }
+
+  canvas {
+    width: 100%;
+    max-width: 960px;
+    height: 380px;
+    background: linear-gradient(180deg, #0e0e16, #0a0a12);
+    border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.04);
+  }
+
+  .controls {
+    width: 100%;
+    max-width: 960px;
+    margin-top: 18px;
+    background: var(--panel);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    align-items: center;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.04);
+  }
+  .btn {
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 9px;
+    padding: 10px 18px;
+    font-size: 14px;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .btn.secondary { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px #33334a; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .file-label {
+    display: flex; align-items: center; gap: 10px;
+    padding: 8px 14px; border-radius: 9px;
+    background: #1c1c28; cursor: pointer;
+    font-size: 13px; color: var(--text);
+  }
+  .file-label:hover { background: #242436; }
+  input[type=file] { display: none; }
+  .now-playing { font-size: 13px; color: var(--accent2); flex: 1 1 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .visuals { display: flex; gap: 6px; flex-wrap: wrap; }
+  .visuals button {
+    background: #1c1c28; color: var(--text);
+    border: none; border-radius: 7px; padding: 8px 12px;
+    font-size: 12px; cursor: pointer;
+  }
+  .visuals button.active { background: var(--accent); color: #fff; }
+  .hint { width: 100%; max-width: 960px; color: var(--muted); font-size: 12px; margin-top: 12px; text-align: center; }
+</style>
+</head>
+<body>
+  <h1>WAVEFORM <span>//</span> Music Visualizer</h1>
+  <div class="sub">Drop in any audio file. No install, no upload to a server — it all runs in your browser.</div>
+
+  <canvas id="c" width="960" height="380"></canvas>
+
+  <div class="controls">
+    <label class="file-label">
+      🔎 Choose audio
+      <input id="file" type="file" accept="audio/*" />
+    </label>
+    <button id="play" class="btn" disabled>▶ Play</button>
+    <button id="stop" class="btn secondary" disabled>■ Stop</button>
+    <span id="np" class="now-playing"></span>
+    <div class="visuals">
+      <button data-v="bars" class="active">Bars</button>
+      <button data-v="wave">Wave</button>
+      <button data-v="circle">Circle</button>
+      <button data-v="all">All</button>
+    </div>
+  </div>
+  <div class="hint">Tip: click the canvas to toggle play/pause. Visuals react live to the music.</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const fileInput = document.getElementById('file');
+const playBtn = document.getElementById('play');
+const stopBtn = document.getElementById('stop');
+const np = document.getElementById('np');
+
+let audioCtx, analyser, source, el, raf;
+let dataMode = 'bars';
+
+function setup() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 256;             // 128 frequency bins
+  analyser.smoothingTimeConstant = 0.8;
+  analyser.connect(audioCtx.destination);
+}
+
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files[0];
+  if (!f) return;
+  np.textContent = '♪ ' + f.name;
+  audioCtx.resume().then(async () => {
+    setup();
+    const buf = await audioCtx.decodeAudioData(await f.arrayBuffer());
+    startBuffer(buf);
+    playBtn.disabled = false;
+    stopBtn.disabled = false;
+  });
+});
+
+function startBuffer(buf) {
+  if (source) { try { source.stop(); } catch (e) {} }
+  source = audioCtx.createBufferSource();
+  source.buffer = buf;
+  source.connect(analyser);
+  source.start(0);
+  draw();
+}
+
+playBtn.addEventListener('click', () => {
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  if (source && source.buffer) { stopBuffer(); startBuffer(source.buffer); }
+});
+stopBtn.addEventListener('click', stopBuffer);
+canvas.addEventListener('click', () => playBtn.click());
+
+function stopBuffer() {
+  if (!source) return;
+  try { source.stop(); } catch (e) {}
+  cancelAnimationFrame(raf);
+  source = null;
+}
+
+document.querySelectorAll('.visuals button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.visuals button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    dataMode = b.dataset.v;
+  });
+});
+
+function draw() {
+  raf = requestAnimationFrame(draw);
+  const bins = analyser.frequencyBinCount;
+  const freq = new Uint8Array(bins);
+  analyser.getByteFrequencyData(freq);
+  const wave = new Uint8Array(analyser.fftSize);
+  analyser.getByteTimeDomainData(wave);
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (dataMode === 'bars' || dataMode === 'all') drawBars(freq);
+  if (dataMode === 'wave' || dataMode === 'all') drawWave(wave);
+  if (dataMode === 'circle') drawCircle(freq);
+}
+
+function drawBars(freq) {
+  const n = 48;
+  const step = Math.floor(freq.length / n);
+  const bw = canvas.width / n;
+  for (let i = 0; i < n; i++) {
+    const v = freq[i * step] / 255;
+    const h = v * canvas.height * 0.9;
+    const x = i * bw;
+    const grad = ctx.createLinearGradient(0, canvas.height, 0, 0);
+    grad.addColorStop(0, '#22d3ee');
+    grad.addColorStop(1, '#7c6cff');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x + 1, canvas.height - h, bw - 2, h);
+  }
+}
+
+function drawWave(wave) {
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#7c6cff';
+  ctx.beginPath();
+  const slice = canvas.width / wave.length;
+  for (let i = 0; i < wave.length; i++) {
+    const v = (wave[i] - 128) / 128;
+    const y = v * canvas.height * 0.4 + canvas.height / 2;
+    const x = i * slice;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+}
+
+function drawCircle(freq) {
+  const cx = canvas.width / 2, cy = canvas.height / 2;
+  const n = 64;
+  const step = Math.floor(freq.length / n);
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const v = freq[i * step] / 255;
+    const ang = (i / n) * Math.PI * 2 - Math.PI / 2;
+    const r = 60 + v * 110;
+    const x = cx + Math.cos(ang) * r;
+    const y = cy + Math.sin(ang) * r;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.strokeStyle = '#22d3ee';
+  ctx.stroke();
+}
+</script>
+</body>
+</html>
